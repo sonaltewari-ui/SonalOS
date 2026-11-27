@@ -1,0 +1,63 @@
+name: Build ARM64 Chrome OS ISO
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-iso:
+    runs-on: ubuntu-24.04-arm
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free up runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android || true
+          df -h
+
+      - name: Install ISO build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            gcc debootstrap squashfs-tools xorriso \
+            grub-common grub-efi-arm64-bin mtools dosfstools wget
+
+      - name: Build ARM64 Chrome OS ISO
+        run: |
+          chmod +x build_iso.sh
+          ./build_iso.sh
+
+      - name: Verify ISO size budget (<= 600 MB)
+        run: |
+          SIZE_MB=$(du -m chrome-os-arm64.iso | cut -f1)
+          SHA256=$(sha256sum chrome-os-arm64.iso | awk '{print $1}')
+          echo "## ARM64 Chrome OS Build Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **ISO Size:** ${SIZE_MB} MB" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **SHA256:** \`${SHA256}\`" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$SIZE_MB" -gt 600 ]; then
+            echo "::error::ISO size (${SIZE_MB} MB) exceeded the 600 MB limit."
+            exit 1
+          fi
+
+      - name: Upload ISO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chrome-os-arm64-iso
+          path: chrome-os-arm64.iso
+          retention-days: 14
+
+      - name: Publish GitHub Release on version tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" chrome-os-arm64.iso \
+            --title "Chrome ARM64 OS ${GITHUB_REF_NAME}" \
+            --generate-notes
